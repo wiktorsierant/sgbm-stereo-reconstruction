@@ -1,0 +1,9 @@
+build/
+*_build/
+cmake-build-*/
+.vscode/
+.idea/
+.DS_Store
+output/
+*.ply
+*.xyz

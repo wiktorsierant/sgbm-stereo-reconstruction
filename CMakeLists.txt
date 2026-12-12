@@ -8,6 +8,7 @@ find_package(OpenCV REQUIRED)
 
 add_executable(sgbm_stereo
     src/main.cpp
+    src/StereoReconstructor.cpp
 )
 
 target_include_directories(sgbm_stereo PRIVATE include ${OpenCV_INCLUDE_DIRS})

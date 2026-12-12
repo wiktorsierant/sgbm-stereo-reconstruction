@@ -1,0 +1,10 @@
+%YAML:1.0
+---
+minDisparity: 0
+numDisparities: 160
+blockSize: 5
+disp12MaxDiff: 1
+uniquenessRatio: 10
+speckleWindowSize: 100
+speckleRange: 32
+mode: 0

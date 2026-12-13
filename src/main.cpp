@@ -1,8 +1,10 @@
+#include "DisparityEvaluator.hpp"
 #include "StereoReconstructor.hpp"
 
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
+#include <iomanip>
 #include <iostream>
 #include <opencv2/opencv.hpp>
 #include <string>
@@ -45,7 +47,8 @@ int main(int argc, char* argv[]) {
 
         std::cout << "[INFO] Rozdzielczosc robocza: " << leftColor.cols << "x" << leftColor.rows
                   << " | f=" << calibration.focalLengthPixels << " px | B=" << calibration.baselineMeters
-                  << " m | numDisparities=" << sgbmParams.numDisparities << '\n';
+                  << " m | blockSize=" << sgbmParams.blockSize
+                  << " | numDisparities=" << sgbmParams.numDisparities << '\n';
 
         const auto startTime = std::chrono::steady_clock::now();
         const cv::Mat disparityFloat = reconstructor.computeDisparityMap(leftGray, rightGray, sgbmParams);
@@ -53,6 +56,21 @@ int main(int argc, char* argv[]) {
 
         const auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(endTime - startTime).count();
         std::cout << "[OK] Obliczono mape dysparycji w " << elapsedMs << " ms.\n";
+
+        // Ewaluacja dokladnosci wzgledem Ground Truth (data/sample/disp0.pfm)
+        const std::filesystem::path gtPath = leftImagePath.parent_path() / "disp0.pfm";
+        if (std::filesystem::exists(gtPath)) {
+            stereo::DisparityEvaluator evaluator;
+            const cv::Mat gtDisparity = evaluator.loadGroundTruthDisparity(gtPath, imageScale);
+            const auto metrics = evaluator.evaluate(disparityFloat, gtDisparity);
+
+            std::cout << std::fixed << std::setprecision(3)
+                      << "[EVAL] Valid pixels: " << metrics.validPixelCount
+                      << " | MAE: " << metrics.meanAbsoluteError << " px"
+                      << " | RMSE: " << metrics.rootMeanSquaredError << " px"
+                      << " | Bad (>1px): " << metrics.badPixelRate1PxPercent << "%"
+                      << " | Bad (>2px): " << metrics.badPixelRate2PxPercent << "%\n";
+        }
 
         std::filesystem::path disparityPngPath = outputPlyPath;
         disparityPngPath.replace_extension(".png");

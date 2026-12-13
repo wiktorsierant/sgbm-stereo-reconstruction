@@ -10,6 +10,7 @@ add_executable(sgbm_stereo
     src/main.cpp
     src/StereoReconstructor.cpp
     src/DisparityEvaluator.cpp
+    src/UncalibratedRectifier.cpp
 )
 
 target_include_directories(sgbm_stereo PRIVATE include ${OpenCV_INCLUDE_DIRS})

@@ -1,5 +1,6 @@
 #include "DisparityEvaluator.hpp"
 #include "StereoReconstructor.hpp"
+#include "UncalibratedRectifier.hpp"
 
 #include <chrono>
 #include <cstdlib>
@@ -8,21 +9,58 @@
 #include <iostream>
 #include <opencv2/opencv.hpp>
 #include <string>
+#include <vector>
 
 int main(int argc, char* argv[]) {
-    if (argc < 5) {
-        std::cerr << "Uzycie: " << argv[0]
-                  << " <left_image> <right_image> <calib_txt> <output_ply> [scale=0.25] [config_yaml=config/sgbm_params.yaml]\n";
+    bool useRectify = false;
+    std::vector<std::string> args;
+
+    for (int i = 1; i < argc; ++i) {
+        const std::string arg{argv[i]};
+        if (arg == "--rectify") {
+            useRectify = true;
+        } else {
+            args.push_back(arg);
+        }
+    }
+
+    const std::size_t minArgs = useRectify ? 3 : 4;
+    if (args.size() < minArgs) {
+        std::cerr << "Uzycie:\n"
+                  << "  Tryb skalibrowany:    " << argv[0]
+                  << " <left_image> <right_image> <calib_txt> <output_ply> [scale=0.25] [config_yaml=config/sgbm_params.yaml]\n"
+                  << "  Tryb nieskalibrowany: " << argv[0]
+                  << " <left_image> <right_image> --rectify <output_ply> [scale=1.0] [config_yaml=config/sgbm_params.yaml]\n";
         return EXIT_FAILURE;
     }
 
     try {
-        const std::filesystem::path leftImagePath{argv[1]};
-        const std::filesystem::path rightImagePath{argv[2]};
-        const std::filesystem::path calibFilePath{argv[3]};
-        const std::filesystem::path outputPlyPath{argv[4]};
-        const double imageScale = (argc >= 6) ? std::stod(argv[5]) : 0.25;
-        const std::filesystem::path configYamlPath = (argc >= 7) ? argv[6] : "config/sgbm_params.yaml";
+        const std::filesystem::path leftImagePath{args[0]};
+        const std::filesystem::path rightImagePath{args[1]};
+
+        std::filesystem::path calibFilePath;
+        std::filesystem::path outputPlyPath;
+        double imageScale = useRectify ? 1.0 : 0.25;
+        std::filesystem::path configYamlPath = "config/sgbm_params.yaml";
+
+        if (useRectify) {
+            outputPlyPath = args[2];
+            if (args.size() >= 4) {
+                imageScale = std::stod(args[3]);
+            }
+            if (args.size() >= 5) {
+                configYamlPath = args[4];
+            }
+        } else {
+            calibFilePath = args[2];
+            outputPlyPath = args[3];
+            if (args.size() >= 5) {
+                imageScale = std::stod(args[4]);
+            }
+            if (args.size() >= 6) {
+                configYamlPath = args[5];
+            }
+        }
 
         cv::Mat leftColor = cv::imread(leftImagePath.string(), cv::IMREAD_COLOR);
         cv::Mat rightColor = cv::imread(rightImagePath.string(), cv::IMREAD_COLOR);
@@ -36,13 +74,42 @@ int main(int argc, char* argv[]) {
             cv::resize(rightColor, rightColor, cv::Size(), imageScale, imageScale, cv::INTER_AREA);
         }
 
+        const std::filesystem::path outputDir =
+            outputPlyPath.has_parent_path() ? outputPlyPath.parent_path() : std::filesystem::path(".");
+        std::filesystem::create_directories(outputDir);
+
+        if (useRectify) {
+            stereo::UncalibratedRectifier rectifier;
+            auto [rectifiedLeft, rectifiedRight] = rectifier.rectifyStereoPair(leftColor, rightColor);
+            leftColor = rectifiedLeft;
+            rightColor = rectifiedRight;
+
+            const auto rectLeftPath = outputDir / "rectified_left.jpg";
+            const auto rectRightPath = outputDir / "rectified_right.jpg";
+            cv::imwrite(rectLeftPath.string(), leftColor);
+            cv::imwrite(rectRightPath.string(), rightColor);
+            std::cout << "[OK] Zapisano wyprostowane obrazy do: " << rectLeftPath << " oraz " << rectRightPath << '\n';
+        }
+
         cv::Mat leftGray;
         cv::Mat rightGray;
         cv::cvtColor(leftColor, leftGray, cv::COLOR_BGR2GRAY);
         cv::cvtColor(rightColor, rightGray, cv::COLOR_BGR2GRAY);
 
         stereo::StereoReconstructor reconstructor;
-        const auto calibration = reconstructor.loadMiddleburyCalibration(calibFilePath, imageScale);
+        stereo::CameraCalibration calibration;
+
+        if (useRectify) {
+            calibration.focalLengthPixels = 0.8 * static_cast<double>(leftColor.cols);
+            calibration.principalPointX = static_cast<double>(leftColor.cols) / 2.0;
+            calibration.principalPointY = static_cast<double>(leftColor.rows) / 2.0;
+            calibration.disparityOffsetPixels = 0.0;
+            calibration.baselineMeters = 0.08;
+            calibration.recommendedNumDisparities = 128;
+        } else {
+            calibration = reconstructor.loadMiddleburyCalibration(calibFilePath, imageScale);
+        }
+
         const auto sgbmParams = reconstructor.loadSgbmParameters(configYamlPath, calibration.recommendedNumDisparities);
 
         std::cout << "[INFO] Rozdzielczosc robocza: " << leftColor.cols << "x" << leftColor.rows
@@ -59,7 +126,7 @@ int main(int argc, char* argv[]) {
 
         // Ewaluacja dokladnosci wzgledem Ground Truth (data/sample/disp0.pfm)
         const std::filesystem::path gtPath = leftImagePath.parent_path() / "disp0.pfm";
-        if (std::filesystem::exists(gtPath)) {
+        if (!useRectify && std::filesystem::exists(gtPath)) {
             stereo::DisparityEvaluator evaluator;
             const cv::Mat gtDisparity = evaluator.loadGroundTruthDisparity(gtPath, imageScale);
             const auto metrics = evaluator.evaluate(disparityFloat, gtDisparity);
